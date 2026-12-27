@@ -1,0 +1,18 @@
+CORE
+elements_from_concatenation1.sv
+--bound 2
+^\[main\.p0\] .*: PROVED up to bound 2$
+^\[main\.p1\] .*: PROVED up to bound 2$
+^\[main\.p2\] .*: PROVED up to bound 2$
+^\[main\.p3\] .*: PROVED up to bound 2$
+^\[main\.p4\] .*: PROVED up to bound 2$
+^\[main\.p5\] .*: PROVED up to bound 2$
+^\[main\.p6\] .*: REFUTED$
+^EXIT=10$
+^SIGNAL=0$
+--
+--
+The next-state value of an unpacked array whose elements are assigned
+separately is the concatenation of the values of the slices. Each element
+is taken from the operand that holds it, or, when it is made of several
+slices, from the concatenation.

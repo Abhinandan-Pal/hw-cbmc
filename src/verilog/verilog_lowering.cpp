@@ -30,6 +30,7 @@ Author: Daniel Kroening, kroening@kroening.com
 #include <optional>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 /// The type of the lowered representation of a variable or net of the
 /// given Verilog type, which is also the type of lowered expressions
@@ -259,11 +260,56 @@ widest_union_component(const union_typet &union_type)
     { return verilog_bits(a.type()) < verilog_bits(b.type()); });
 }
 
-exprt from_bitvector(
+/// The lowest bit of each operand of a concatenation, most significant
+/// operand first, i.e., in decreasing order.
+using concatenation_layoutt = std::vector<mp_integer>;
+
+/// The layout of \p src, if it is a concatenation, and the widths of it
+/// and of all its operands are known.
+static std::optional<concatenation_layoutt>
+concatenation_layout(const exprt &src)
+{
+  if(src.id() != ID_concatenation)
+    return {};
+
+  const auto src_width_opt = bitvector_bits_opt(src.type());
+  if(!src_width_opt.has_value())
+    return {};
+
+  concatenation_layoutt layout;
+  layout.reserve(src.operands().size());
+  mp_integer op_lower = *src_width_opt;
+
+  for(auto &op : src.operands())
+  {
+    const auto op_width_opt = bitvector_bits_opt(op.type());
+    if(!op_width_opt.has_value())
+      return {};
+    op_lower -= *op_width_opt;
+    layout.push_back(op_lower);
+  }
+
+  return layout;
+}
+
+/// As from_bitvector. \p layout is the layout of \p src, see
+/// concatenation_layout, or nullptr when it has not been computed. The
+/// members and elements of an aggregate are taken from the same source;
+/// its layout is computed once for all of them.
+static exprt from_bitvector_rec(
   const exprt &src,
+  const concatenation_layoutt *layout,
   const mp_integer &offset,
   const typet &dest)
 {
+  std::optional<concatenation_layoutt> src_layout;
+  if(layout == nullptr)
+  {
+    src_layout = concatenation_layout(src);
+    if(src_layout.has_value())
+      layout = &*src_layout;
+  }
+
   // Take the bits from the part of the source that holds them, rather
   // than extracting each member or element from the entire source.
   // When the source is, e.g., the concatenation of the values of the
@@ -274,26 +320,23 @@ exprt from_bitvector(
     const auto src_width_opt = bitvector_bits_opt(src.type());
     const mp_integer dest_width = dest_width_opt.value_or(0);
 
-    // the operands, if all their widths are known
-    bool operand_widths_known =
-      src.id() == ID_concatenation && src_width_opt.has_value() &&
-      std::all_of(
-        src.operands().begin(),
-        src.operands().end(),
-        [](const exprt &op)
-        { return bitvector_bits_opt(op.type()).has_value(); });
-
-    if(operand_widths_known && dest_width != 0)
+    if(layout != nullptr && dest_width != 0)
     {
-      // the operands are most significant first
-      mp_integer op_lower = *src_width_opt;
+      // The operands are most significant first. Only the first operand
+      // whose lowest bit is at most the offset can hold the bits: those
+      // after it end below the offset.
+      const auto it = std::partition_point(
+        layout->begin(),
+        layout->end(),
+        [&offset](const mp_integer &op_lower) { return op_lower > offset; });
 
-      for(auto &op : src.operands())
+      if(it != layout->end())
       {
+        const auto &op = src.operands()[it - layout->begin()];
+        const mp_integer &op_lower = *it;
         auto op_width = *bitvector_bits_opt(op.type());
-        op_lower -= op_width;
 
-        if(op_lower <= offset && offset + dest_width <= op_lower + op_width)
+        if(offset + dest_width <= op_lower + op_width)
         {
           // the operand already has the requested type and width;
           // full_eq, as == ignores the direction and offset of ranges
@@ -304,8 +347,9 @@ exprt from_bitvector(
           bool op_is_aggregate = op_type.id() == ID_struct ||
                                  op_type.id() == ID_union ||
                                  op_type.id() == ID_array;
-          return from_bitvector( // rec. call
+          return from_bitvector_rec(
             op_is_aggregate ? to_bitvector(op) : op,
+            nullptr,
             offset - op_lower,
             dest);
         }
@@ -321,19 +365,17 @@ exprt from_bitvector(
         numeric_cast<mp_integer>(to_extractbits_expr(src).index());
       if(index_opt.has_value())
       {
-        return from_bitvector( // rec. call
-          to_extractbits_expr(src).src(),
-          offset + *index_opt,
-          dest);
+        return from_bitvector_rec(
+          to_extractbits_expr(src).src(), nullptr, offset + *index_opt, dest);
       }
     }
     else if(src.id() == ID_if && dest_width != 0)
     {
       auto &if_expr = to_if_expr(src);
       auto true_value =
-        from_bitvector(if_expr.true_case(), offset, dest); // rec. call
+        from_bitvector_rec(if_expr.true_case(), nullptr, offset, dest);
       auto false_value =
-        from_bitvector(if_expr.false_case(), offset, dest); // rec. call
+        from_bitvector_rec(if_expr.false_case(), nullptr, offset, dest);
       return if_exprt{if_expr.cond(), true_value, false_value, dest};
     }
   }
@@ -348,9 +390,11 @@ exprt from_bitvector(
 
     for(std::size_t i = 0; i < lower_bits.size(); i++)
     {
-      // rec. call
-      field_values.push_back(from_bitvector(
-        src, offset + lower_bits[i], struct_type.components()[i].type()));
+      field_values.push_back(from_bitvector_rec(
+        src,
+        layout,
+        offset + lower_bits[i],
+        struct_type.components()[i].type()));
     }
 
     return struct_exprt{std::move(field_values), struct_type};
@@ -360,8 +404,7 @@ exprt from_bitvector(
     const auto &union_type = to_union_type(dest);
     auto &field = widest_union_component(union_type);
 
-    // rec. call
-    auto field_value = from_bitvector(src, offset, field.type());
+    auto field_value = from_bitvector_rec(src, layout, offset, field.type());
 
     return union_exprt{field.get_name(), std::move(field_value), union_type};
   }
@@ -377,8 +420,9 @@ exprt from_bitvector(
     // For packed arrays, we take the index direction into account.
     for(std::size_t index = 0; index < size_int; index++)
     {
-      auto element_value = from_bitvector( // rec. call
+      auto element_value = from_bitvector_rec(
         src,
+        layout,
         offset + verilog_array_element_lower_bit(array_type, index),
         element_type);
       element_values.push_back(std::move(element_value));
@@ -390,6 +434,14 @@ exprt from_bitvector(
   {
     return extract(src, offset, dest);
   }
+}
+
+exprt from_bitvector(
+  const exprt &src,
+  const mp_integer &offset,
+  const typet &dest)
+{
+  return from_bitvector_rec(src, nullptr, offset, dest);
 }
 
 /// If \p bits is the concatenation (most significant first) of extracts
