@@ -1,0 +1,19 @@
+CORE broken-smt-backend
+loop_shared_values1.sv
+--bound 0
+^\[main\.p0\] always .*: PROVED up to bound 0$
+^\[main\.p1\] always .*: PROVED up to bound 0$
+^\[main\.p2\] always .*: PROVED up to bound 0$
+^\[main\.p3\] always .*: REFUTED$
+^EXIT=10$
+^SIGNAL=0$
+--
+--
+A function whose loop uses the values of its variables twice in each
+iteration is expanded with the values shared. Before, the constant
+folding of the right-hand sides copied the values into trees, and the
+check whether the wire y depends on itself walked its value as a tree;
+both took time exponential in the number of iterations.
+Without --smt2-share-subterms, the SMT 2 back ends print the value as a
+tree, which is exponential in the number of iterations, hence the tag
+broken-smt-backend.

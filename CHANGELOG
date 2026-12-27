@@ -62,6 +62,9 @@
   loop share the conjuncts they have in common
 * Verilog: subterms that the values of different variables share stay
   shared when the transition relation is built
+* Verilog: loops in functions whose iterations use the values of their
+  variables more than once take time linear in the number of iterations,
+  instead of exponential
 * SystemVerilog: an assignment pattern for a packed union whose first member
   is a packed struct now gives the bits of the union the value of the member
   that is assigned

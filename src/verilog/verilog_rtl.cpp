@@ -38,6 +38,10 @@ Author: Daniel Kroening, kroening@kroening.com
 #include <optional>
 #include <ostream>
 #include <set>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
 
 /*******************************************************************\
 
@@ -495,6 +499,15 @@ protected:
     const verilog_rtl_slicet &whole,
     std::vector<verilog_rtl_slicet> &dest);
 
+  /// As collect_reads. A node that operands share is visited once; \p seen
+  /// holds the nodes visited so far.
+  void collect_reads_rec(
+    const exprt &,
+    const irep_idt &,
+    const verilog_rtl_slicet &whole,
+    std::vector<verilog_rtl_slicet> &dest,
+    std::unordered_set<const void *> &seen);
+
   /// mark the wire slices that depend on themselves
   void mark_self_dependent_wires();
 
@@ -543,7 +556,16 @@ protected:
   std::optional<mp_integer> constant_index(const exprt &) const;
 
   /// constant-fold system function calls such as $bits
-  exprt fold_system_functions(exprt) const;
+  exprt fold_system_functions(const exprt &) const;
+  /// The results of fold_system_functions, by the address of the node of
+  /// the expression. Each entry holds a copy of the expression, which keeps
+  /// the node alive, so that its address is not reused for another
+  /// expression.
+  mutable std::unordered_map<const void *, std::pair<exprt, exprt>>
+    fold_system_functions_cache;
+  /// constant-fold the given call of a system function, if it is one, whose
+  /// arguments have been folded
+  exprt fold_system_function_call(exprt) const;
 
   /// Folds the system functions in the given expression, and then
   /// simplifies it, when the simplifier supports its types. The result is
@@ -660,11 +682,39 @@ Function: verilog_rtl_buildert::fold_system_functions
 
 \*******************************************************************/
 
-exprt verilog_rtl_buildert::fold_system_functions(exprt expr) const
+exprt verilog_rtl_buildert::fold_system_functions(const exprt &expr) const
 {
-  for(auto &op : expr.operands())
-    op = fold_system_functions(std::move(op));
+  if(expr.operands().empty())
+    return expr;
 
+  // The values of the variables of a loop share subterms, e.g., a = a + b
+  // in each iteration. A node that is met again is folded once, and the
+  // result stays shared: the operands are written only when they change,
+  // as writing an operand copies its node.
+  const void *key = &expr.read();
+  auto found = fold_system_functions_cache.find(key);
+  if(found != fold_system_functions_cache.end())
+    return found->second.second;
+
+  exprt result = expr;
+
+  for(std::size_t i = 0; i < expr.operands().size(); i++)
+  {
+    const exprt &op = expr.operands()[i];
+    auto folded = fold_system_functions(op);
+    if(&folded.read() != &op.read())
+      result.operands()[i] = std::move(folded);
+  }
+
+  result = fold_system_function_call(std::move(result));
+
+  fold_system_functions_cache.emplace(key, std::make_pair(expr, result));
+
+  return result;
+}
+
+exprt verilog_rtl_buildert::fold_system_function_call(exprt expr) const
+{
   if(expr.id() == ID_function_call)
   {
     auto &call = to_function_call_expr(expr);
@@ -721,11 +771,23 @@ exprt verilog_rtl_buildert::fold_and_simplify(const exprt &expr, bool thorough)
   // Elaboration-time constants have been substituted; an expression that
   // still refers to a variable or net is a constant only in degenerate
   // cases, e.g. x & 0.
+  // Each node that operands share is visited once.
   auto has_symbol = [](const exprt &expr) -> bool
   {
-    for(auto it = expr.depth_begin(); it != expr.depth_end(); ++it)
-      if(it->id() == ID_symbol || it->id() == ID_nondet_symbol)
+    std::unordered_set<const void *> seen{&expr.read()};
+    std::vector<const exprt *> stack{&expr};
+    while(!stack.empty())
+    {
+      const exprt &node = *stack.back();
+      stack.pop_back();
+      if(node.id() == ID_symbol || node.id() == ID_nondet_symbol)
         return true;
+      for(const auto &op : node.operands())
+      {
+        if(seen.insert(&op.read()).second)
+          stack.push_back(&op);
+      }
+    }
     return false;
   };
 
@@ -4628,6 +4690,24 @@ void verilog_rtl_buildert::collect_reads(
   const verilog_rtl_slicet &whole,
   std::vector<verilog_rtl_slicet> &dest)
 {
+  // The value of a wire may share subterms, e.g., when a loop uses the
+  // values of its variables twice in each iteration. As a tree, it may be
+  // exponentially larger than its number of distinct nodes. A node that is
+  // met again adds no reads that its first visit did not add.
+  std::unordered_set<const void *> seen;
+  collect_reads_rec(expr, identifier, whole, dest, seen);
+}
+
+void verilog_rtl_buildert::collect_reads_rec(
+  const exprt &expr,
+  const irep_idt &identifier,
+  const verilog_rtl_slicet &whole,
+  std::vector<verilog_rtl_slicet> &dest,
+  std::unordered_set<const void *> &seen)
+{
+  if(!seen.insert(&expr.read()).second)
+    return;
+
   if(
     expr.id() == ID_symbol || expr.id() == ID_verilog_bit_select ||
     expr.id() == ID_verilog_non_indexed_part_select ||
@@ -4674,7 +4754,7 @@ void verilog_rtl_buildert::collect_reads(
   }
 
   for(auto &op : expr.operands())
-    collect_reads(op, identifier, whole, dest);
+    collect_reads_rec(op, identifier, whole, dest, seen);
 }
 
 /*******************************************************************\
