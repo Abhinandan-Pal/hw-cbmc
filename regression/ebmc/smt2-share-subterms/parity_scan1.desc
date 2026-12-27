@@ -1,0 +1,13 @@
+CORE
+parity_scan1.sv
+--bound 3 --z3 --smt2-share-subterms
+^\[main\.p0\] always .*: PROVED up to bound 3$
+^\[main\.p1\] always .*: REFUTED$
+^\[main\.p2\] always .*: PROVED up to bound 3$
+^EXIT=10$
+^SIGNAL=0$
+--
+--
+The terms !valid[k] && !k[0] have the same irep_hash for every constant
+k. The maps of --smt2-share-subterms use a hash that tells them apart;
+the verdicts are those without the option.
