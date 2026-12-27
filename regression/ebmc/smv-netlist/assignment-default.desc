@@ -1,7 +1,7 @@
 CORE
 assignment.sv
 --smv-netlist
-^LTLSPEC G !node[0-9]+$
+^LTLSPEC NAME [^ ]+ := G !node[0-9]+$
 ^EXIT=0$
 ^SIGNAL=0$
 --

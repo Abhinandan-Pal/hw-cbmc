@@ -1,0 +1,14 @@
+CORE
+cover_disable_iff1.sv
+--smv-netlist
+^LTLSPEC NAME main\.c1 := G !\(node\d+ & X node\d+\)$
+^LTLSPEC NAME main\.c2 := G !!\(!node\d+ \| main\.rst \| X !node\d+\)$
+^DEFINE node\d+:=!main\.rst & main\.q;$
+^DEFINE node\d+:=node\d+ & !main\.rst;$
+^DEFINE node\d+:=!node\d+ & !main\.rst;$
+^EXIT=0$
+^SIGNAL=0$
+--
+not translated
+--
+The disable condition is false in both cycles of the match.

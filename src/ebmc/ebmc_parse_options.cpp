@@ -342,7 +342,15 @@ int ebmc_parse_optionst::doit()
                        << transition_system.main_symbol->name << '\n';
       outfile.stream() << '\n';
       namespacet ns{transition_system.symbol_table};
-      smv_netlist(netlist, ns, outfile.stream());
+      std::map<irep_idt, smv_property_kindt> property_kinds;
+      for(auto &property : properties.properties)
+      {
+        property_kinds[property.identifier] =
+          property.is_assumption() ? smv_property_kindt::ASSUMPTION
+          : property.is_cover()    ? smv_property_kindt::COVER
+                                   : smv_property_kindt::ASSERTION;
+      }
+      smv_netlist(netlist, ns, property_kinds, outfile.stream());
       return 0;
     }
 

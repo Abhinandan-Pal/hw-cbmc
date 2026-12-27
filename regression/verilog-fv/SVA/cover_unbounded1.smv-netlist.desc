@@ -1,0 +1,10 @@
+CORE
+cover_unbounded1.sv
+--smv-netlist
+^LTLSPEC NAME main\.c1 := G !\(main\.a & X F main\.q\)$
+^LTLSPEC NAME main\.c8 := G !\(.* U .*\)$
+^EXIT=0$
+^SIGNAL=0$
+--
+not translated
+--

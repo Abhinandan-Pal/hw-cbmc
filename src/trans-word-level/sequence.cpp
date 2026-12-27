@@ -496,8 +496,11 @@ sequence_matchest instantiate_sequence_rec(
     else if(repetition.is_unbounded() && repetition.repetitions_given())
     {
       // op[*from:$] -> op[*from:to]
-      // with to = no_timeframes - t
-      auto to = from_integer(no_timeframes - t, integer_typet{});
+      // with to = no_timeframes - t, but at least from; matches that
+      // extend beyond the unwinding are pending, as for op[*from].
+      auto from_int = numeric_cast_v<mp_integer>(repetition.from());
+      auto to =
+        from_integer(std::max(from_int, no_timeframes - t), integer_typet{});
       auto new_repetition = sva_sequence_repetition_star_exprt{
         repetition.op(), repetition.from(), to};
 

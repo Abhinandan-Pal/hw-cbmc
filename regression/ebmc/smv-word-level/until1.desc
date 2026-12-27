@@ -1,0 +1,12 @@
+CORE
+until1.sv
+--smv-word-level
+^LTLSPEC NAME main\.p1 := G \(a -> q V \(b \| q\)\)$
+^LTLSPEC NAME main\.p3 := G \(!a \| X \(a V q\)\)$
+^LTLSPEC NAME main\.p4 := G \(!a \| X \(q U \(a & q\)\)\)$
+^EXIT=0$
+^SIGNAL=0$
+--
+not translated|weak_U|strong_R
+--
+As smv-netlist/until1.desc.

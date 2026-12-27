@@ -197,6 +197,21 @@ std::vector<sva_sequence_matcht> sva_sequence_matches_rec(const exprt &sequence)
 
     return result;
   }
+  else if(sequence.id() == ID_sva_sequence_throughout)
+  {
+    // IEEE 1800-2017 16.9.9
+    // e throughout s matches when s matches and e holds at every cycle
+    // of the match.
+    auto &throughout = to_sva_sequence_throughout_expr(sequence);
+    auto matches = sva_sequence_matches_rec(throughout.sequence());
+
+    for(auto &match : matches)
+      for(auto &cond : match.cond_vector)
+        cond = cond == true ? throughout.lhs()
+                            : conjunction({throughout.lhs(), cond});
+
+    return matches;
+  }
   else if(sequence.id() == ID_sva_or)
   {
     // IEEE 1800-2017 16.9.7
