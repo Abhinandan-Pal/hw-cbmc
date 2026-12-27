@@ -1,0 +1,15 @@
+CORE
+disable_iff1.sv
+--smv-netlist
+^-- assumption main\.a1: G \(!node\d+ \| main\.rst \| X !node\d+\)$
+^LTLSPEC NAME main\.p1 := G \(.*\) -> G \(!node\d+ \| main\.rst \| X !node\d+\)$
+^LTLSPEC NAME main\.p2 := G \(.*\) -> G \(!main\.a \| FALSE \| X main\.q\)$
+^LTLSPEC NAME main\.p3 := G \(.*\) -> G \(!node\d+ \| F !node\d+\)$
+^LTLSPEC NAME main\.p4 := G \(.*\) -> G \(!node\d+ \| main\.rst \| X \(.* V .*\)\)$
+^EXIT=0$
+^SIGNAL=0$
+--
+not translated
+--
+disable iff (b) P is accept_on(b) P, which is rewritten into LTL. nuXmv
+proves p1, p3 and p4 and refutes p2, as does disable_iff1.bmc.desc.

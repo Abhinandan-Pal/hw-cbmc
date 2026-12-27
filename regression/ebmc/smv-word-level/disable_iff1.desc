@@ -1,0 +1,12 @@
+CORE
+disable_iff1.sv
+--smv-word-level
+^-- assumption main\.a1: G \(rst \| !a \| rst \| X \(rst \| !a\)\)$
+^LTLSPEC NAME main\.p1 := G \(.*\) -> G \(rst \| !a \| rst \| X \(rst \| q\)\)$
+^LTLSPEC NAME main\.p3 := G \(.*\) -> G \(rst \| !q \| F \(rst \| !q\)\)$
+^EXIT=0$
+^SIGNAL=0$
+--
+not translated
+--
+As smv-netlist/disable_iff1.desc.
