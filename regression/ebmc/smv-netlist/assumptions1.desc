@@ -1,0 +1,15 @@
+CORE
+assumptions1.sv
+--smv-netlist
+^-- assumption main\.a1: G !main\.a$
+^-- assumption main\.a2: G !main\.b$
+^LTLSPEC NAME main\.p1 := G !main\.a & G !main\.b -> G !main\.q$
+^LTLSPEC NAME main\.c1 := G !main\.a & G !main\.b -> G !main\.q$
+^EXIT=0$
+^SIGNAL=0$
+--
+^LTLSPEC G !main\.a$
+--
+Assumptions are not specifications; they are the antecedent of each
+LTLSPEC. nuXmv proves both specifications; --bound 10 proves p1 and
+does not cover c1.

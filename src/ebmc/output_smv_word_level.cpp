@@ -16,6 +16,7 @@ Author: Daniel Kroening, dkr@amazon.com
 #include <smvlang/smv_expr.h>
 #include <smvlang/smv_keywords.h>
 #include <temporal-logic/sva_to_ltl.h>
+#include <trans-netlist/smv_netlist.h>
 #include <trans-word-level/next_symbol.h>
 
 #include "ebmc_error.h"
@@ -306,37 +307,86 @@ static void smv_properties(
   const replace_symbolt &identifier_map,
   std::ostream &out)
 {
-  for(auto &property : properties.properties)
+  // The LTL or CTL form of the property, if any.
+  auto translate = [](const exprt &expr) -> std::optional<exprt>
   {
-    if(property.is_disabled() || property.is_assumed())
-      continue;
-
-    if(is_CTL(property.normalized_expr))
-    {
-      out << "CTLSPEC "
-          << smv_expr_printer(property.normalized_expr, identifier_map);
-    }
-    else if(is_LTL(property.normalized_expr))
-    {
-      out << "LTLSPEC "
-          << smv_expr_printer(property.normalized_expr, identifier_map);
-    }
-    else if(is_SVA(property.normalized_expr))
+    if(is_CTL(expr) || is_LTL(expr))
+      return expr;
+    else if(is_SVA(expr))
     {
       // we can turn some SVA properties into LTL
       try
       {
-        auto ltl = SVA_to_LTL(property.normalized_expr);
-        out << "LTLSPEC " << smv_expr_printer(ltl, identifier_map);
+        return SVA_to_LTL(expr);
       }
-      catch(sva_to_ltl_unsupportedt error)
+      catch(sva_to_ltl_unsupportedt)
       {
-        out << "-- " << property.identifier << ": SVA " << error.expr.id()
-            << " not converted\n";
+        return {};
       }
     }
     else
-      out << "-- " << property.identifier << ": not converted\n";
+      return {};
+  };
+
+  // Assumptions are not written as specifications. They are listed as
+  // comments "-- assumption <name>: <LTL>", and every LTLSPEC is
+  // (A1 & ... & An) -> P, with the assumptions that have been
+  // translated to LTL, as in the netlist output.
+  exprt::operandst assumptions;
+  bool have_assumptions = false;
+
+  for(auto &property : properties.properties)
+  {
+    if(property.is_disabled() || !property.is_assumption())
+      continue;
+
+    have_assumptions = true;
+    out << "-- " << property.name << '\n';
+    out << "-- assumption " << id2smv(property.name) << ": ";
+
+    auto translated = translate(property.normalized_expr);
+
+    if(!translated.has_value())
+      out << "not translated";
+    else if(is_CTL(*translated))
+      out << "not LTL";
+    else
+    {
+      out << smv_expr_printer(*translated, identifier_map);
+      assumptions.push_back(*translated);
+    }
+
+    out << "\n\n";
+  }
+
+  for(auto &property : properties.properties)
+  {
+    if(property.is_disabled() || property.is_assumption())
+      continue;
+
+    out << "-- " << property.name << '\n';
+
+    auto translated = translate(property.normalized_expr);
+
+    if(!translated.has_value())
+    {
+      out << "-- not translated\n";
+    }
+    else if(is_CTL(*translated))
+    {
+      if(have_assumptions)
+        out << "-- the assumptions are not applied to CTL\n";
+      out << "CTLSPEC NAME " << id2smv(property.name)
+          << " := " << smv_expr_printer(*translated, identifier_map) << '\n';
+    }
+    else
+    {
+      auto spec = assumptions.empty()
+                    ? *translated
+                    : implies_exprt{conjunction(assumptions), *translated};
+      out << "LTLSPEC NAME " << id2smv(property.name)
+          << " := " << smv_expr_printer(spec, identifier_map) << '\n';
+    }
 
     out << '\n';
   }

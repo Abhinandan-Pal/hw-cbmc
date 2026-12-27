@@ -10,6 +10,7 @@ Author: Daniel Kroening, dkr@amazon.com
 #include <smvlang/expr2smv_class.h>
 
 #include <util/namespace.h>
+#include <util/std_expr.h>
 #include <util/string_utils.h>
 #include <util/symbol_table.h>
 
@@ -199,9 +200,114 @@ std::map<literalt::var_not, std::string> smv_names(
   return smv_names;
 }
 
+/// The kind of a property, which decides how it is written.
+static smv_property_kindt property_kind(
+  const std::map<irep_idt, smv_property_kindt> &property_kinds,
+  const irep_idt &id)
+{
+  auto it = property_kinds.find(id);
+  if(it == property_kinds.end())
+    return smv_property_kindt::ASSERTION;
+  else
+    return it->second;
+}
+
+/// Assumptions are not written as specifications. They are listed as
+/// comments of the form "-- assumption <name>: <LTL>", and every LTLSPEC
+/// is (A1 & ... & An) -> P, with the assumptions A1 ... An that have
+/// been translated to LTL.  Each specification is named with NAME.
+static void smv_netlist_properties(
+  const netlistt &netlist,
+  const namespacet &ns,
+  const std::map<irep_idt, smv_property_kindt> &property_kinds,
+  const std::map<literalt::var_not, std::string> &variable_names,
+  std::ostream &out)
+{
+  auto smv_name = [&ns](const irep_idt &id)
+  { return id2smv(ns.lookup(id).display_name()); };
+
+  // the assumptions first
+  exprt::operandst assumptions;
+  bool have_assumptions = false;
+
+  for(auto &[id, netlist_expr] : netlist.properties)
+  {
+    if(property_kind(property_kinds, id) != smv_property_kindt::ASSUMPTION)
+      continue;
+
+    have_assumptions = true;
+    out << "-- " << ns.lookup(id).display_name() << '\n';
+    out << "-- assumption " << smv_name(id) << ": ";
+
+    if(!netlist_expr.has_value())
+      out << "not translated";
+    else if(is_SVA(*netlist_expr))
+      DATA_INVARIANT(false, "smv_netlist got SVA");
+    else if(is_CTL(*netlist_expr) || !is_LTL(*netlist_expr))
+      out << "not LTL";
+    else
+    {
+      print_smv(netlist, variable_names, out, *netlist_expr);
+      assumptions.push_back(*netlist_expr);
+    }
+
+    out << "\n\n";
+  }
+
+  for(auto &[id, netlist_expr] : netlist.properties)
+  {
+    if(property_kind(property_kinds, id) == smv_property_kindt::ASSUMPTION)
+      continue;
+
+    out << "-- " << ns.lookup(id).display_name() << '\n';
+
+    if(!netlist_expr.has_value())
+    {
+      // translation has failed
+      out << "-- not translated\n";
+    }
+    else if(is_CTL(*netlist_expr))
+    {
+      if(have_assumptions)
+        out << "-- the assumptions are not applied to CTL\n";
+      out << "CTLSPEC NAME " << smv_name(id) << " := ";
+      print_smv(netlist, variable_names, out, *netlist_expr);
+      out << '\n';
+    }
+    else if(is_LTL(*netlist_expr))
+    {
+      out << "LTLSPEC NAME " << smv_name(id) << " := ";
+      if(assumptions.empty())
+        print_smv(netlist, variable_names, out, *netlist_expr);
+      else
+      {
+        print_smv(
+          netlist,
+          variable_names,
+          out,
+          implies_exprt{conjunction(assumptions), *netlist_expr});
+      }
+      out << '\n';
+    }
+    else if(is_SVA(*netlist_expr))
+    {
+      // Should have been mapped to LTL
+      DATA_INVARIANT(false, "smv_netlist got SVA");
+    }
+    else
+    {
+      // translated to something we can't print
+      out << "-- cannot output\n";
+    }
+
+    out << '\n';
+  }
+}
+
 void smv_netlist(
   const netlistt &netlist,
   const namespacet &ns,
+  const std::map<irep_idt, smv_property_kindt> &property_kinds,
   std::ostream &out)
 {
   out << "MODULE main" << '\n';
@@ -350,43 +456,5 @@ void smv_netlist(
   out << "-- Properties" << '\n';
   out << '\n';
 
-  for(auto &[id, netlist_expr] : netlist.properties)
-  {
-    auto &symbol = ns.lookup(id);
-    auto display_name = symbol.display_name();
-
-    if(!netlist_expr.has_value())
-    {
-      // translation has failed
-      out << "-- " << display_name << '\n';
-      out << "-- not translated\n";
-      out << '\n';
-    }
-    else if(is_CTL(*netlist_expr))
-    {
-      out << "-- " << display_name << '\n';
-      out << "CTLSPEC ";
-      print_smv(netlist, variable_names, out, *netlist_expr);
-      out << '\n';
-    }
-    else if(is_LTL(*netlist_expr))
-    {
-      out << "-- " << display_name << '\n';
-      out << "LTLSPEC ";
-      print_smv(netlist, variable_names, out, *netlist_expr);
-      out << '\n';
-    }
-    else if(is_SVA(*netlist_expr))
-    {
-      // Should have been mapped to LTL
-      DATA_INVARIANT(false, "smv_netlist got SVA");
-    }
-    else
-    {
-      // translated to something we can't print
-      out << "-- " << display_name << '\n';
-      out << "-- cannot output\n";
-      out << '\n';
-    }
-  }
+  smv_netlist_properties(netlist, ns, property_kinds, variable_names, out);
 }

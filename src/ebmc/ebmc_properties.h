@@ -255,6 +255,11 @@ public:
     {
       return original_expr.id() == ID_sva_assume;
     }
+
+    bool is_cover() const
+    {
+      return original_expr.id() == ID_sva_cover;
+    }
   };
 
   typedef std::list<propertyt> propertiest;

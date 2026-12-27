@@ -1,0 +1,14 @@
+CORE
+assumptions1.sv
+--smv-word-level
+^-- assumption main\.a1: G !a$
+^-- assumption main\.a2: G !b$
+^LTLSPEC NAME main\.p1 := G !a & G !b -> G !q$
+^LTLSPEC NAME main\.c1 := G !a & G !b -> G !q$
+^EXIT=0$
+^SIGNAL=0$
+--
+^LTLSPEC G !a$
+--
+Assumptions are not specifications; they are the antecedent of each
+LTLSPEC, as with --smv-netlist.
