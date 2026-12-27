@@ -1,0 +1,19 @@
+CORE broken-smt-backend
+element_writes1.sv
+--smt2 --bound 1
+^\(define-fun \|Verilog::\$root\.main\.mem@2\| \(\) \(Array \(_ BitVec 64\) \(_ BitVec 2\)\) \(store \(store \|Verilog::\$root\.main\.mem@1\| .*\)$
+^\(define-fun \|Verilog::\$root\.main\.grant@2\| \(\) \(Array \(_ BitVec 64\) \(_ BitVec 1\)\) \(store \(store \(store \|Verilog::\$root\.main\.grant@1\| .*\)$
+^EXIT=0$
+^SIGNAL=0$
+--
+array constructor
+\(select \(store
+--
+The next-state value of an unpacked array whose elements are assigned
+one by one is written as stores into its current value, not as an array
+constructor, which the SMT 2 back ends write as a new array with one
+assertion per element. The elements of grant are read after the write
+with a variable index; each of them is the value that it reads, not a
+select from the stores. The test checks the formula that --smt2 prints;
+with the solver option that test-z3 and test-bitwuzla add, the solver
+runs instead, hence the tag broken-smt-backend.

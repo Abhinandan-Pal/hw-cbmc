@@ -1,0 +1,15 @@
+CORE
+element_writes1.sv
+--bound 3
+^\[main\.p0\] .*: PROVED up to bound 3$
+^\[main\.p1\] .*: PROVED up to bound 3$
+^\[main\.p2\] .*: PROVED up to bound 3$
+^\[main\.p3\] .*: PROVED up to bound 3$
+^\[main\.p4\] .*: REFUTED$
+^EXIT=10$
+^SIGNAL=0$
+--
+--
+The next-state value of an unpacked array whose elements are assigned
+one by one is the current value with the elements that are assigned,
+as are the elements of grant read after the write with a variable index.

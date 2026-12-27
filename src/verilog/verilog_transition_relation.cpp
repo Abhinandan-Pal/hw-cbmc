@@ -34,6 +34,8 @@ Author: Daniel Kroening, kroening@kroening.com
 #include "verilog_typecheck_expr.h"
 
 #include <algorithm>
+#include <unordered_map>
+#include <utility>
 
 /*******************************************************************\
 
@@ -686,6 +688,213 @@ void verilog_transition_relationt::post_process_initial(exprt &constraints)
 
 /*******************************************************************\
 
+   Class: array_constructor_rewritert
+
+ Purpose: The bits of an unpacked array whose elements are assigned
+          one by one are converted to the array constructor of all of
+          its elements (from_bitvector), both for the next-state value
+          of the array and for a read of the array after such an
+          assignment. The SMT-LIB back-end writes an array constructor
+          as a new array, which it constrains with one assertion per
+          element. This rewrites each array constructor of the type
+          of a given array, the base, as the base with the elements
+          that differ (base WITH [k := e_k]), which the SMT-LIB
+          back-end writes as stores, i.e., as a term of the base.
+          The two have the same elements; the elements outside of the
+          range of the array type may differ.
+
+          An element with a constant index of an array constructor,
+          or of with-expressions on one, is replaced by the element
+          that it reads: a read of each element of the rewritten array
+          would repeat the stores in each of them.
+
+          A node that operands share is rewritten once, and an operand
+          is written only when it changes, so that the result shares
+          the nodes that the expression shares.
+
+\*******************************************************************/
+
+class array_constructor_rewritert
+{
+public:
+  explicit array_constructor_rewritert(exprt _base) : base(std::move(_base))
+  {
+  }
+
+  exprt operator()(const exprt &);
+
+protected:
+  const exprt base;
+
+  /// the rewritten form of each node, keyed by the address of the
+  /// node; each entry holds a copy of the node, which keeps it alive,
+  /// so that its address is not reused for another node
+  std::unordered_map<const void *, std::pair<exprt, exprt>> cache;
+
+  /// the given array constructor as \p array with the elements that
+  /// differ; elements that are array constructors are rewritten
+  /// relative to the element of \p array
+  static exprt as_with(const array_exprt &, const exprt &array);
+
+  /// the element with the given index of the given array constructor
+  /// of the type of the base, or of with-expressions on one,
+  /// rewritten; nullopt if \p array is neither
+  std::optional<exprt> element(const exprt &array, const mp_integer &index);
+};
+
+/// Is \p expr the element with the given array index of \p array, i.e.,
+/// an index expression into \p array with that constant index?
+static bool
+is_element_of(const exprt &expr, const exprt &array, const mp_integer &index)
+{
+  if(expr.id() != ID_index)
+    return false;
+
+  auto &index_expr = to_index_expr(expr);
+
+  if(!index_expr.index().is_constant())
+    return false;
+
+  auto value = numeric_cast<mp_integer>(to_constant_expr(index_expr.index()));
+
+  return value.has_value() && *value == index && index_expr.array() == array;
+}
+
+exprt array_constructor_rewritert::as_with(
+  const array_exprt &array_expr,
+  const exprt &array)
+{
+  auto index_type = verilog_array_index_type(array_expr.type());
+
+  exprt result = array;
+
+  for(std::size_t index = 0; index < array_expr.operands().size(); index++)
+  {
+    auto &element = array_expr.operands()[index];
+
+    if(is_element_of(element, array, index))
+      continue; // unchanged
+
+    auto index_constant = from_integer(index, index_type);
+    exprt new_value = element;
+
+    if(element.id() == ID_array)
+    {
+      index_exprt array_element{array, index_constant};
+      new_value = as_with(to_array_expr(element), array_element);
+
+      if(new_value == array_element)
+        continue; // unchanged
+    }
+
+    result = with_exprt{
+      std::move(result), std::move(index_constant), std::move(new_value)};
+  }
+
+  return result;
+}
+
+std::optional<exprt> array_constructor_rewritert::element(
+  const exprt &array,
+  const mp_integer &index)
+{
+  if(array.type() != base.type())
+    return {};
+
+  if(array.id() == ID_array)
+  {
+    auto &operands = array.operands();
+
+    if(index < 0 || index >= operands.size())
+      return {};
+
+    auto result = (*this)(operands[numeric_cast_v<std::size_t>(index)]);
+
+    if(result.id() == ID_array)
+    {
+      index_exprt base_element{
+        base,
+        from_integer(
+          index, verilog_array_index_type(to_array_type(base.type())))};
+      result = as_with(to_array_expr(result), base_element);
+    }
+
+    return result;
+  }
+  else if(array.id() == ID_with && array.operands().size() == 3)
+  {
+    auto &with_expr = to_with_expr(array);
+    auto &where = with_expr.where();
+
+    std::optional<mp_integer> where_value;
+    if(where.is_constant())
+      where_value = numeric_cast<mp_integer>(to_constant_expr(where));
+
+    if(where_value.has_value() && *where_value == index)
+      return (*this)(with_expr.new_value());
+
+    auto old_element = element(with_expr.old(), index);
+
+    if(!old_element.has_value() || where_value.has_value())
+      return old_element;
+
+    auto new_value = (*this)(with_expr.new_value());
+
+    if(new_value.type() != old_element->type())
+      return {};
+
+    return if_exprt{
+      equal_exprt{(*this)(where), from_integer(index, where.type())},
+      std::move(new_value),
+      std::move(*old_element)};
+  }
+  else
+    return {};
+}
+
+exprt array_constructor_rewritert::operator()(const exprt &expr)
+{
+  const void *key = &expr.read();
+  auto found = cache.find(key);
+  if(found != cache.end())
+    return found->second.second;
+
+  std::optional<exprt> result;
+
+  if(expr.id() == ID_index && to_index_expr(expr).index().is_constant())
+  {
+    auto &index_expr = to_index_expr(expr);
+    auto index = numeric_cast<mp_integer>(to_constant_expr(index_expr.index()));
+
+    if(index.has_value())
+      result = element(index_expr.array(), *index);
+
+    if(result.has_value() && result->type() != expr.type())
+      result.reset();
+  }
+
+  if(!result.has_value())
+  {
+    result = expr;
+
+    for(std::size_t i = 0; i < expr.operands().size(); i++)
+    {
+      auto &op = expr.operands()[i];
+      auto new_op = (*this)(op);
+      if(&new_op.read() != &op.read())
+        result->operands()[i] = std::move(new_op);
+    }
+
+    if(result->id() == ID_array && result->type() == base.type())
+      result = as_with(to_array_expr(*result), base);
+  }
+
+  cache.emplace(key, std::make_pair(expr, *result));
+  return *result;
+}
+
+/*******************************************************************\
+
 Function: verilog_transition_relationt::convert_definitions
 
   Inputs:
@@ -749,6 +958,15 @@ void verilog_transition_relationt::convert_definitions(
         { return extract_range(symbol_expr_raw, whole, fragment); });
 
       auto lowered_value = lower_to(std::move(value), lowered_type);
+
+      // The value of an unpacked array whose elements are assigned one
+      // by one is the array constructor of all of its elements. Write
+      // it as the current value with the elements that are assigned.
+      if(symbol.type.get(ID_C_verilog_type) == ID_verilog_unpacked_array)
+      {
+        lowered_value = array_constructor_rewritert{symbol_expr(symbol, false)}(
+          lowered_value);
+      }
 
       exprt lhs = symbol_expr(symbol, true); // next state
 
