@@ -448,6 +448,21 @@ protected:
     statet::value_mapt &dest_map,
     const statet::value_mapt *baseline_map);
 
+  /// Merges the then-state into \p dest, which holds the else-state.
+  /// Only the fragments that the then-state or the baseline assign are
+  /// visited; the else-values of the other fragments are kept.
+  void merge_into(
+    const exprt &cond,
+    const statet &then_state,
+    const statet &baseline,
+    statet &dest);
+
+  void merge_maps_into(
+    const exprt &cond,
+    const statet::value_mapt &then_map,
+    const statet::value_mapt &baseline_map,
+    statet::value_mapt &dest_map);
+
   /// merge the slice values assigned to one identifier
   /// in the two branches
   void merge_slices(
@@ -2932,6 +2947,169 @@ void verilog_rtl_buildert::merge_maps(
 
 /*******************************************************************\
 
+Function: verilog_rtl_buildert::merge_maps_into
+
+  Inputs:
+
+ Outputs:
+
+ Purpose: As merge_maps with a baseline, with the else-map given as
+          the destination. Fragments that neither the then-map nor the
+          baseline assign keep their else-value, and are not visited.
+
+\*******************************************************************/
+
+void verilog_rtl_buildert::merge_maps_into(
+  const exprt &cond,
+  const statet::value_mapt &then_map,
+  const statet::value_mapt &baseline_map,
+  statet::value_mapt &dest_map)
+{
+  std::set<irep_idt> identifiers;
+
+  for(auto &entry : then_map)
+    identifiers.insert(entry.first);
+
+  for(auto &entry : baseline_map)
+    identifiers.insert(entry.first);
+
+  for(auto &identifier : identifiers)
+  {
+    auto &then_slices = slice_values_of(then_map, identifier);
+    auto &baseline_slices = slice_values_of(baseline_map, identifier);
+
+    // the else-values
+    auto dest_it = dest_map.find(identifier);
+    static const statet::slice_valuest empty_slice_values;
+    const auto &else_slices =
+      dest_it == dest_map.end() ? empty_slice_values : dest_it->second;
+
+    // The fragments: the slices of the then-map and of the baseline,
+    // cut at the boundaries of all three maps.
+    std::set<mp_integer> cut_points;
+    auto add_cut_points =
+      [&cut_points](
+        const statet::slice_valuest &slices, const verilog_rtl_slicet &range)
+    {
+      for(auto it = first_overlap(slices, range);
+          it != slices.end() && it->first.lower <= range.higher;
+          ++it)
+      {
+        if(it->first.lower > range.lower)
+          cut_points.insert(it->first.lower);
+        if(it->first.higher < range.higher)
+          cut_points.insert(it->first.higher + 1);
+      }
+    };
+
+    std::vector<verilog_rtl_slicet> ranges;
+    for(auto *slices : {&then_slices, &baseline_slices})
+      for(auto &entry : *slices)
+        ranges.push_back(entry.first);
+
+    for(auto &range : ranges)
+    {
+      cut_points.insert(range.lower);
+      cut_points.insert(range.higher + 1);
+      add_cut_points(then_slices, range);
+      add_cut_points(baseline_slices, range);
+      add_cut_points(else_slices, range);
+    }
+
+    const symbolt &symbol = ns.lookup(identifier);
+    const symbol_exprt symbol_expr{identifier, symbol.type};
+
+    // the new values, which are written once all have been computed
+    std::vector<std::pair<verilog_rtl_slicet, exprt>> writes;
+
+    for(auto it = cut_points.begin(); it != cut_points.end();)
+    {
+      auto next = std::next(it);
+      if(next == cut_points.end())
+        break;
+
+      verilog_rtl_slicet fragment{*it, *next - 1};
+      it = next;
+
+      const bool then_covers = covers(then_slices, fragment);
+      const bool else_covers = covers(else_slices, fragment);
+
+      // as merge_slices: neither branch assigns the fragment
+      if(!then_covers && !else_covers)
+        continue;
+
+      // Neither the then-state nor the baseline assigns the fragment:
+      // the else-value is kept.
+      if(!then_covers && !covers(baseline_slices, fragment))
+        continue;
+
+      auto then_value = fragment_value(then_slices, fragment, symbol_expr);
+      auto else_value = fragment_value(else_slices, fragment, symbol_expr);
+
+      if(verilog_equal_with_ranges(then_value, else_value))
+      {
+        if(!else_covers)
+          writes.emplace_back(fragment, std::move(then_value));
+      }
+      else if(
+        then_value == fragment_value(baseline_slices, fragment, symbol_expr))
+      {
+        if(!else_covers)
+          writes.emplace_back(fragment, std::move(else_value));
+      }
+      else
+      {
+        writes.emplace_back(
+          fragment,
+          if_exprt{
+            cond,
+            then_value,
+            typecast_exprt::conditional_cast(else_value, then_value.type())});
+      }
+    }
+
+    if(writes.empty())
+      continue;
+
+    auto &dest_slices = dest_map[identifier];
+    for(auto &[fragment, value] : writes)
+      write_slice(dest_slices, fragment, std::move(value));
+  }
+}
+
+/*******************************************************************\
+
+Function: verilog_rtl_buildert::merge_into
+
+  Inputs:
+
+ Outputs:
+
+ Purpose:
+
+\*******************************************************************/
+
+void verilog_rtl_buildert::merge_into(
+  const exprt &cond,
+  const statet &then_state,
+  const statet &baseline,
+  statet &dest)
+{
+  merge_maps_into(cond, then_state.values, baseline.values, dest.values);
+  merge_maps_into(
+    cond,
+    then_state.blocking_values,
+    baseline.blocking_values,
+    dest.blocking_values);
+  merge_maps_into(
+    cond,
+    then_state.nonblocking_values,
+    baseline.nonblocking_values,
+    dest.nonblocking_values);
+}
+
+/*******************************************************************\
+
 Function: verilog_rtl_buildert::merge
 
   Inputs:
@@ -3786,16 +3964,17 @@ void verilog_rtl_buildert::build_for(
   // the last iteration keeps the value merged so far.
   const statet fall_through = break_states.empty() ? statet{} : state;
 
+  // The merge is done in place, and visits only the fragments that the
+  // break state or the fall-through state assign. A loop with N breaks
+  // thus takes time linear in N where each break assigns few fragments.
   for(auto state_it = break_states.rbegin(); state_it != break_states.rend();
       ++state_it)
   {
-    statet current(state);
-    merge(
+    merge_into(
       chain_conjunction(state_it->guard, chain_cache),
       *state_it,
-      current,
-      state,
-      &fall_through);
+      fall_through,
+      state);
   }
 
   // The path condition after the loop is the disjunction of the path

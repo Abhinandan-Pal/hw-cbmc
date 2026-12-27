@@ -1,0 +1,15 @@
+CORE
+break_merge2.sv
+--bound 1
+^\[main\.p0\] always .*: PROVED up to bound 1$
+^\[main\.p1\] always .*: PROVED up to bound 1$
+^\[main\.p2\] always .*: PROVED up to bound 1$
+^\[main\.p3\] always main\.w == 8: REFUTED$
+^EXIT=10$
+^SIGNAL=0$
+--
+--
+The break states of a loop are merged in place.  A break writes a slice
+of a vector that the state merged so far does not assign, and a variable
+that every iteration assigns; the values after the loop are compared
+with closed forms.
