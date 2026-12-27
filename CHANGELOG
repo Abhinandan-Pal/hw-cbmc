@@ -60,6 +60,8 @@
   designs with loops that end in break much smaller
 * Verilog: the path conditions of the break and continue statements of a
   loop share the conjuncts they have in common
+* Verilog: subterms that the values of different variables share stay
+  shared when the transition relation is built
 * SystemVerilog: an assignment pattern for a packed union whose first member
   is a packed struct now gives the bits of the union the value of the member
   that is assigned

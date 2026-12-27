@@ -134,12 +134,21 @@ protected:
 
   exprt lower_system_functions(exprt);
 
-  /// The result of lower_system_functions for each expression that one call
-  /// has rewritten, keyed by the address of its node. Each entry holds a copy
-  /// of the expression, which keeps the node alive, so that its address is
-  /// not reused for another expression.
+  /// The result of lower_system_functions for each expression rewritten so
+  /// far, keyed by the address of its node. Each entry holds a copy of the
+  /// expression, which keeps the node alive, so that its address is not
+  /// reused for another expression.
   using lower_system_functions_cachet =
     std::unordered_map<const void *, std::pair<exprt, exprt>>;
+
+  /// The values of the RTL representation share subterms with each other,
+  /// e.g. the path conditions of the assignments in a loop. These caches are
+  /// kept for all the values, so that the lowered values share them as well.
+  /// Lowering each value on its own would give each a copy of the subterms
+  /// it shares, i.e., distinct nodes that are equal, which the back-ends
+  /// compare in time proportional to their size.
+  verilog_loweringt lowering;
+  lower_system_functions_cachet lower_system_functions_cache;
   exprt lower_system_functions_cached(exprt, lower_system_functions_cachet &);
   exprt lower_system_functions_rec(exprt, lower_system_functions_cachet &);
 
@@ -373,8 +382,8 @@ Function: verilog_transition_relationt::lower_system_functions
 
 exprt verilog_transition_relationt::lower_system_functions(exprt expr)
 {
-  lower_system_functions_cachet cache;
-  return lower_system_functions_cached(std::move(expr), cache);
+  return lower_system_functions_cached(
+    std::move(expr), lower_system_functions_cache);
 }
 
 /// Rewrite \p expr, or return its rewritten form from \p cache. A node that
@@ -567,7 +576,7 @@ exprt verilog_transition_relationt::lower(exprt expr)
 {
   // First lower any Verilog-specific expressions, then rewrite
   // the remaining system function calls, e.g. $past.
-  auto l = verilog_lowering(std::move(expr));
+  auto l = lowering(std::move(expr));
   auto r = lower_system_functions(std::move(l));
   return r;
 }

@@ -8,6 +8,7 @@ Author: Daniel Kroening, kroening@kroening.com
 
 #include <util/cout_message.h>
 #include <util/expr_util.h>
+#include <util/irep_hash.h>
 #include <util/mathematical_expr.h>
 #include <util/std_expr.h>
 #include <util/symbol_table.h>
@@ -908,6 +909,38 @@ SCENARIO("the transition relation keeps shared subterms shared")
     }
   }
 
+  GIVEN("two variables assigned under the path conditions of one loop")
+  {
+    // The next-state values of a and b are built from the same path
+    // conditions, the conjunctions !i[0] && ... && i[k].
+    auto trans = trans_of(
+      "module main(input clk, input [7:0] i);\n"
+      "  reg [7:0] a, b;\n"
+      "  always_ff @(posedge clk)\n"
+      "    for(integer k = 0; k < 8; k++)\n"
+      "      if(i[k]) begin\n"
+      "        a <= k;\n"
+      "        b <= k + 1;\n"
+      "        break;\n"
+      "      end\n"
+      "endmodule\n");
+    THEN("the values share the nodes of the path conditions")
+    {
+      std::unordered_set<const void *> nodes;
+      std::unordered_set<exprt, irep_hash> conjunctions;
+      trans.trans().visit_pre(
+        [&nodes, &conjunctions](const exprt &expr)
+        {
+          if(expr.id() == ID_and)
+          {
+            nodes.insert(&expr.read());
+            conjunctions.insert(expr);
+          }
+        });
+      REQUIRE(conjunctions.size() >= 8);
+      REQUIRE(nodes.size() == conjunctions.size());
+    }
+  }
   GIVEN("a nondeterministic choice that is used twice")
   {
     auto trans = trans_of(

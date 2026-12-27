@@ -1153,12 +1153,9 @@ static exprt packed_array_internal_index(
     std::move(in_range), typecast_exprt{internal, internal_type}, out_of_range};
 }
 
-/// The lowered form of each expression that one call of verilog_lowering
-/// has lowered, keyed by the address of its node. Each entry holds a copy of
-/// the expression, which keeps the node alive, so that its address is not
-/// reused for another expression.
-using verilog_lowering_cachet =
-  std::unordered_map<const void *, std::pair<exprt, exprt>>;
+/// The lowered form of each expression that one call of verilog_lowering,
+/// or one verilog_loweringt, has lowered.
+using verilog_lowering_cachet = verilog_loweringt::cachet;
 
 static exprt verilog_lowering_rec(exprt, verilog_lowering_cachet &);
 
@@ -1181,6 +1178,11 @@ static exprt verilog_lowering_cached(exprt expr, verilog_lowering_cachet &cache)
 exprt verilog_lowering(exprt expr)
 {
   verilog_lowering_cachet cache;
+  return verilog_lowering_cached(std::move(expr), cache);
+}
+
+exprt verilog_loweringt::operator()(exprt expr)
+{
   return verilog_lowering_cached(std::move(expr), cache);
 }
 

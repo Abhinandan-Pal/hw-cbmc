@@ -9,13 +9,34 @@ Author: Daniel Kroening, kroening@kroening.com
 #ifndef CPROVER_VERILOG_LOWERING_H
 #define CPROVER_VERILOG_LOWERING_H
 
-class exprt;
+#include <util/expr.h>
+
+#include <unordered_map>
+#include <utility>
+
 class symbol_table_baset;
 class typecast_exprt;
-class typet;
 
 exprt verilog_lowering(exprt);
 typet verilog_lowering(typet);
+
+/// Lowers expressions as verilog_lowering does, with one cache for all the
+/// expressions it is given. A subterm that several of these expressions
+/// share is lowered once, and stays shared among their lowered forms.
+class verilog_loweringt
+{
+public:
+  exprt operator()(exprt);
+
+  /// The lowered form of each expression lowered so far, keyed by the
+  /// address of its node. Each entry holds a copy of the expression, which
+  /// keeps the node alive, so that its address is not reused for another
+  /// expression.
+  using cachet = std::unordered_map<const void *, std::pair<exprt, exprt>>;
+
+private:
+  cachet cache;
+};
 
 exprt verilog_lowering_cast(typecast_exprt);
 
