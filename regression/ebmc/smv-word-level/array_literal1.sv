@@ -1,11 +1,7 @@
 module main(input clk, input [7:0] d);
-  reg [7:0] mem[0:3];
-  reg q;
-  always @(posedge clk) begin
-    mem[0] <= d;           // the next state of mem is an array literal
-    mem[2] <= mem[3];
-    q <= mem[1][0];
-  end
-  p0: assert property (@(posedge clk) ##1 mem[0] == $past(d));
-  p1: assert property (@(posedge clk) ##1 mem[1] == $past(mem[1]));
+  wire [7:0] w[0:3] = '{d, 8'd1, 8'd2, 8'd3};  // w is an array literal
+  reg [7:0] r[0:3];
+  always @(posedge clk) r <= w;
+  p0: assert property (@(posedge clk) ##1 r[0] == $past(d));
+  p1: assert property (@(posedge clk) ##1 r[3] == 3);
 endmodule
