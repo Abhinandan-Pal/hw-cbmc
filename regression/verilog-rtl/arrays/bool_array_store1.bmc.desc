@@ -1,0 +1,8 @@
+CORE
+bool_array_store1.sv
+--bound 5
+^\[main\.p0\] .*: PROVED up to bound 5$
+^EXIT=0$
+^SIGNAL=0$
+--
+--

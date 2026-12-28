@@ -1,0 +1,14 @@
+CORE broken-smt-backend
+bool_array_store1.sv
+--smt2 --bound 1
+^\(define-fun \|Verilog::\$root\.main\.v@2\| \(\) \(Array \(_ BitVec 64\) \(_ BitVec 1\)\) \(store \|Verilog::\$root\.main\.v@1\| .* \(ite \|Verilog::\$root\.main\.d@1\| #b1 #b0\)\)\)$
+^EXIT=0$
+^SIGNAL=0$
+--
+--
+Without a solver option, the elements of an array of Booleans are bit
+vectors of width one in the SMT 2 formula, and a store writes the new
+value as one. It wrote the Boolean before, which is ill-sorted. The test
+checks the formula that --smt2 prints; with the solver option that
+test-z3 and test-bitwuzla add, the solver runs instead, hence the tag
+broken-smt-backend.
